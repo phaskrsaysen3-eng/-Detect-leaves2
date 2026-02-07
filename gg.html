@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <title>ตรวจจับใบไม้สีน้ำตาลออนไลน์</title>
+  <script async src="https://docs.opencv.org/4.x/opencv.js"></script>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f0f4f8;
+      text-align: center;
+      padding: 20px;
+    }
+    h1 { color: #2d6a4f; }
+
+    canvas {
+      border: 3px solid #2d6a4f;
+      border-radius: 12px;
+      margin: 10px;
+      max-width: 100%;
+    }
+
+    button, input[type=file] {
+      padding: 10px 18px;
+      font-size: 16px;
+      border-radius: 8px;
+      border: none;
+      background: #40916c;
+      color: white;
+      cursor: pointer;
+      margin: 5px;
+    }
+
+    button:hover, input[type=file]:hover {
+      background: #2d6a4f;
+    }
+  </style>
+</head>
+
+<body>
+
+<h1>🌿 โปรแกรมตรวจจับใบไม้สีน้ำตาล</h1>
+<p>รองรับมือถือ | กล้องหน้า–กล้องหลัง</p>
+
+<button onclick="startCamera()">เปิดกล้อง</button>
+<button onclick="switchCamera()">สลับกล้อง</button>
+<br><br>
+
+<input type="file" id="imageInput" accept="image/*">
+<br><br>
+
+<canvas id="canvas" width="320" height="240"></canvas>
+<h2 id="percent">สัดส่วนใบไม้สีน้ำตาล: 0%</h2>
+
+<video id="video" autoplay playsinline style="display:none;"></video>
+
+<script>
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const imageInput = document.getElementById("imageInput");
+const percentText = document.getElementById("percent");
+
+let stream = null;
+let useFrontCamera = false;
+
+/* ---------- เลือกรูป ---------- */
+imageInput.addEventListener("change", () => {
+  if (typeof cv === "undefined") {
+    alert("OpenCV ยังโหลดไม่เสร็จ");
+    return;
+  }
+
+  const file = imageInput.files[0];
+  if (!file) return;
+
+  const img = new Image();
+  img.onload = () => {
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    processImage();
+  };
+  img.src = URL.createObjectURL(file);
+});
+
+/* ---------- เปิดกล้อง ---------- */
+function startCamera() {
+  stopCamera();
+
+  navigator.mediaDevices.getUserMedia({
+    video: { facingMode: useFrontCamera ? "user" : "environment" }
+  })
+  .then(s => {
+    stream = s;
+    video.srcObject = stream;
+    video.play();
+    requestAnimationFrame(processFrame);
+  })
+  .catch(err => alert("ไม่สามารถเปิดกล้องได้: " + err));
+}
+
+/* ---------- สลับกล้อง ---------- */
+function switchCamera() {
+  useFrontCamera = !useFrontCamera;
+  startCamera();
+}
+
+/* ---------- ปิดกล้อง ---------- */
+function stopCamera() {
+  if (stream) {
+    stream.getTracks().forEach(track => track.stop());
+    stream = null;
+  }
+}
+
+/* ---------- ประมวลผลแต่ละเฟรม ---------- */
+function processFrame() {
+  if (!video.srcObject || typeof cv === "undefined") {
+    requestAnimationFrame(processFrame);
+    return;
+  }
+
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  processImage();
+  requestAnimationFrame(processFrame);
+}
+
+/* ---------- ประมวลผลภาพ ---------- */
+function processImage() {
+  const src = cv.imread(canvas);
+  const hsv = new cv.Mat();
+
+  cv.cvtColor(src, hsv, cv.COLOR_RGBA2RGB);
+  cv.cvtColor(hsv, hsv, cv.COLOR_RGB2HSV);
+
+  // สีเขียว
+  const greenLow  = new cv.Mat(hsv.rows, hsv.cols, hsv.type(), [35, 40, 40, 0]);
+  const greenHigh = new cv.Mat(hsv.rows, hsv.cols, hsv.type(), [85, 255, 255, 255]);
+  const greenMask = new cv.Mat();
+  cv.inRange(hsv, greenLow, greenHigh, greenMask);
+
+  // สีน้ำตาล
+  const brownLow  = new cv.Mat(hsv.rows, hsv.cols, hsv.type(), [10, 50, 50, 0]);
+  const brownHigh = new cv.Mat(hsv.rows, hsv.cols, hsv.type(), [30, 255, 255, 255]);
+  const brownMask = new cv.Mat();
+  cv.inRange(hsv, brownLow, brownHigh, brownMask);
+
+  // ใบไม้ทั้งหมด
+  const leafMask = new cv.Mat();
+  cv.bitwise_or(greenMask, brownMask, leafMask);
+
+  // แสดงเฉพาะสีน้ำตาล
+  const result = new cv.Mat();
+  cv.bitwise_and(src, src, result, brownMask);
+  cv.imshow(canvas, result);
+
+  // คำนวณ %
+  const brownPixels = cv.countNonZero(brownMask);
+  const leafPixels  = cv.countNonZero(leafMask);
+  const percent = leafPixels === 0 ? 0 : ((brownPixels / leafPixels) * 100).toFixed(2);
+
+  percentText.innerText = "สัดส่วนใบไม้สีน้ำตาล: " + percent + "%";
+
+  // clear memory
+  src.delete(); hsv.delete();
+  greenLow.delete(); greenHigh.delete(); greenMask.delete();
+  brownLow.delete(); brownHigh.delete(); brownMask.delete();
+  leafMask.delete(); result.delete();
+}
+</script>
+
+<p>
+<b>วิธีใช้งานบนมือถือ:</b><br>
+1. บันทึกไฟล์เป็น <code>.html</code><br>
+2. เปิดด้วย Chrome / Safari<br>
+3. กด <b>เปิดกล้อง</b> และ <b>สลับกล้อง</b>
+</p>
+
+</body>
+</html>
